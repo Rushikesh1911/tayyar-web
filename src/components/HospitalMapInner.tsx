@@ -1,0 +1,230 @@
+'use client';
+
+import React, { useEffect, useMemo } from 'react';
+import {
+  Circle,
+  CircleMarker,
+  MapContainer,
+  Polyline,
+  Popup,
+  TileLayer,
+  Tooltip,
+  useMap,
+  useMapEvents,
+} from 'react-leaflet';
+import { DOMBIVLI_CENTER, MUMBAI_FLOOD_ZONES } from '@/constants/mumbai';
+import { getReadinessColor } from '@/constants/theme';
+import { computeGeneralReadiness } from '@/lib/match';
+import { Ambulance, GeoJsonLineString, HospitalWithCapacity, PickupLocation } from '@/types';
+
+export interface HospitalMapProps {
+  hospitals?: HospitalWithCapacity[];
+  ambulances?: Ambulance[];
+  pickup?: PickupLocation | null;
+  selectedHospitalId?: string | null;
+  candidateIds?: string[];
+  excludedHospitalIds?: string[];
+  routeGeoJson?: GeoJsonLineString | null;
+  pickupRouteGeoJson?: GeoJsonLineString | null;
+  monsoonMode?: boolean;
+  onMapClick?: (lat: number, lng: number) => void;
+  onSelectHospital?: (hospitalId: string) => void;
+  heightClass?: string;
+}
+
+function ClickCapture({ onMapClick }: { onMapClick?: (lat: number, lng: number) => void }) {
+  useMapEvents({
+    click(e) {
+      onMapClick?.(e.latlng.lat, e.latlng.lng);
+    },
+  });
+  return null;
+}
+
+function FitBounds({ pts }: { pts: [number, number][] }) {
+  const map = useMap();
+  const key = pts.map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).slice(0, 4).join('|');
+  useEffect(() => {
+    if (pts.length >= 2) {
+      map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
+    } else if (pts.length === 1) {
+      map.setView(pts[0], 13, { animate: true });
+    }
+  }, [map, key]);
+  return null;
+}
+
+export default function HospitalMapInner({
+  hospitals = [],
+  ambulances = [],
+  pickup = null,
+  selectedHospitalId = null,
+  candidateIds = [],
+  excludedHospitalIds = [],
+  routeGeoJson = null,
+  pickupRouteGeoJson = null,
+  monsoonMode = false,
+  onMapClick,
+  onSelectHospital,
+  heightClass = 'h-[500px]',
+}: HospitalMapProps) {
+  const routeLatLngs = useMemo<[number, number][]>(
+    () => (routeGeoJson?.coordinates || []).map(([lng, lat]) => [lat, lng]),
+    [routeGeoJson]
+  );
+  const pickupRouteLatLngs = useMemo<[number, number][]>(
+    () => (pickupRouteGeoJson?.coordinates || []).map(([lng, lat]) => [lat, lng]),
+    [pickupRouteGeoJson]
+  );
+
+  const fitPts = useMemo<[number, number][]>(() => {
+    const pts: [number, number][] = [];
+    if (pickup) pts.push([pickup.lat, pickup.lng]);
+    if (routeLatLngs.length >= 2) pts.push(routeLatLngs[0], routeLatLngs[routeLatLngs.length - 1]);
+    if (pickupRouteLatLngs.length >= 2) pts.push(pickupRouteLatLngs[0]);
+    return pts;
+  }, [pickup, routeLatLngs, pickupRouteLatLngs]);
+
+  const candSet = useMemo(() => new Set(candidateIds), [candidateIds]);
+  const exclSet = useMemo(() => new Set(excludedHospitalIds), [excludedHospitalIds]);
+
+  return (
+    <div className={`tayyar-map w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-800 bg-[#0B0F14]`}>
+      <MapContainer
+        center={pickup ? [pickup.lat, pickup.lng] : [DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng]}
+        zoom={13}
+        className="w-full h-full"
+        scrollWheelZoom
+      >
+        <TileLayer
+          attribution="&copy; OpenStreetMap contributors"
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        <ClickCapture onMapClick={onMapClick} />
+        <FitBounds pts={fitPts} />
+
+        {monsoonMode &&
+          MUMBAI_FLOOD_ZONES.map((z) => (
+            <Circle
+              key={z.id}
+              center={[z.lat, z.lng]}
+              radius={z.radiusKm * 1000}
+              pathOptions={{
+                color: '#38BDF8',
+                fillColor: '#0EA5E9',
+                fillOpacity: 0.2,
+                weight: 1.5,
+                dashArray: '6 5',
+              }}
+            >
+              <Tooltip direction="center" opacity={0.9}>
+                <span className="text-[11px] font-semibold">
+                  Flood Zone: {z.name} (×{z.penaltyMultiplier})
+                </span>
+              </Tooltip>
+            </Circle>
+          ))}
+
+        {/* Ambulance -> Patient dashed sky-blue route */}
+        {pickupRouteLatLngs.length >= 2 && (
+          <Polyline
+            positions={pickupRouteLatLngs}
+            pathOptions={{ color: '#38BDF8', weight: 4, opacity: 0.9, dashArray: '8 7' }}
+          />
+        )}
+
+        {/* Patient -> Hospital glowing teal route */}
+        {routeLatLngs.length >= 2 && (
+          <>
+            <Polyline positions={routeLatLngs} pathOptions={{ color: '#14B8A6', weight: 9, opacity: 0.22 }} />
+            <Polyline positions={routeLatLngs} pathOptions={{ color: '#2DD4BF', weight: 4.5, opacity: 0.96 }} />
+          </>
+        )}
+
+        {/* Hospitals colored by readiness */}
+        {hospitals.map((entry) => {
+          const { hospital, capacity } = entry;
+          const readiness = computeGeneralReadiness(entry);
+          const isSelected = hospital.id === selectedHospitalId;
+          const isCand = candSet.has(hospital.id);
+          const isExcl = exclSet.has(hospital.id);
+          const fill = isExcl ? '#475569' : getReadinessColor(readiness, hospital.feedStatus);
+
+          return (
+            <CircleMarker
+              key={hospital.id}
+              center={[hospital.lat, hospital.lng]}
+              radius={isSelected ? 12 : isCand ? 9.5 : 7}
+              pathOptions={{
+                color: isSelected ? '#FFFFFF' : isCand ? '#2DD4BF' : isExcl ? '#EF4444' : '#090D12',
+                weight: isSelected ? 3 : isCand ? 2.5 : 1.5,
+                fillColor: fill,
+                fillOpacity: isExcl ? 0.45 : 0.94,
+              }}
+              eventHandlers={{ click: () => onSelectHospital?.(hospital.id) }}
+            >
+              <Popup>
+                <div style={{ minWidth: 185, lineHeight: 1.45 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>{hospital.shortName}</div>
+                  <div style={{ fontSize: 11, color: '#94A3B8', marginBottom: 5 }}>
+                    {hospital.area} • {hospital.type} •{' '}
+                    <span style={{ color: fill, fontWeight: 600 }}>
+                      {hospital.feedStatus === 'none' ? 'Call to confirm' : `Readiness ${readiness}`}
+                    </span>
+                  </div>
+                  {hospital.feedStatus !== 'none' ? (
+                    <div style={{ fontSize: 11.5, color: '#CBD5E1' }}>
+                      <div>ICU free: <b>{capacity.icuFree}</b> • Vent: <b>{capacity.ventFree}</b></div>
+                      <div>ER load: <b>{capacity.erLoad}%</b></div>
+                      <div>
+                        C:{capacity.specialists.cardiologist} N:{capacity.specialists.neurosurgeon} T:{capacity.specialists.trauma} O:{capacity.specialists.obstetric}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11, color: '#F87171', fontWeight: 600 }}>
+                      No live feed — call {hospital.phone || 'ER desk'}
+                    </div>
+                  )}
+                </div>
+              </Popup>
+            </CircleMarker>
+          );
+        })}
+
+        {/* Live Ambulance GPS pins */}
+        {ambulances.map((a) => (
+          <CircleMarker
+            key={a.id}
+            center={[a.lat, a.lng]}
+            radius={9}
+            pathOptions={{
+              color: '#FFFFFF',
+              weight: 2.5,
+              fillColor: a.status === 'available' ? '#0EA5E9' : '#14B8A6',
+              fillOpacity: 1,
+            }}
+          >
+            <Tooltip direction="top" offset={[0, -9]}>
+              <span style={{ fontSize: 10.5, fontWeight: 700 }}>
+                {a.callsign} ({a.status})
+              </span>
+            </Tooltip>
+          </CircleMarker>
+        ))}
+
+        {/* Patient pickup pin */}
+        {pickup && (
+          <CircleMarker
+            center={[pickup.lat, pickup.lng]}
+            radius={10}
+            pathOptions={{ color: '#FFFFFF', weight: 3, fillColor: '#EF4444', fillOpacity: 1 }}
+          >
+            <Tooltip permanent direction="top" offset={[0, -10]}>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>Patient: {pickup.label}</span>
+            </Tooltip>
+          </CircleMarker>
+        )}
+      </MapContainer>
+    </div>
+  );
+}
