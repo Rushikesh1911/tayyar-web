@@ -63,16 +63,23 @@ export default function HospitalPage() {
   const groupedHospitals = useMemo(() => {
     const groups: Record<string, typeof hospitals> = {
       Dombivli: [],
-      Kalyan: [],
-      'Thane / Navi Mumbai': [],
+      'Kalyan / Ulhasnagar': [],
+      Thane: [],
+      Mumbai: [],
+      'Navi Mumbai': [],
     };
     hospitals.forEach((h) => {
-      if (h.area.toLowerCase().includes('dombivli') || h.area.toLowerCase().includes('palava')) {
+      const a = h.area.toLowerCase();
+      if (a.includes('dombivli') || a.includes('palava')) {
         groups.Dombivli.push(h);
-      } else if (h.area.toLowerCase().includes('kalyan')) {
-        groups.Kalyan.push(h);
+      } else if (a.includes('kalyan') || a.includes('ulhasnagar')) {
+        groups['Kalyan / Ulhasnagar'].push(h);
+      } else if (a.includes('thane')) {
+        groups.Thane.push(h);
+      } else if (a.includes('vashi') || a.includes('belapur') || a.includes('navi')) {
+        groups['Navi Mumbai'].push(h);
       } else {
-        groups['Thane / Navi Mumbai'].push(h);
+        groups.Mumbai.push(h);
       }
     });
     return groups;
