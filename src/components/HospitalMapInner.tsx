@@ -58,7 +58,7 @@ function FitBounds({
     if (!focusKey || focusKey === lastKeyRef.current) return;
     lastKeyRef.current = focusKey;
     if (pts.length >= 2) {
-      map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
+      map.fitBounds(pts, { padding: [38, 38], maxZoom: 14, animate: true });
     } else if (pts.length === 1) {
       map.setView(pts[0], 13, { animate: true });
     } else {
@@ -71,7 +71,7 @@ function FitBounds({
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        if (pts.length >= 2) map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
+        if (pts.length >= 2) map.fitBounds(pts, { padding: [38, 38], maxZoom: 14, animate: true });
         else if (pts.length === 1) map.setView(pts[0], 13, { animate: true });
         else map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], overviewZoom, { animate: true });
       }}
@@ -112,16 +112,21 @@ export default function HospitalMapInner({
     if (pickup) pts.push([pickup.lat, pickup.lng]);
     if (routeLatLngs.length >= 2) pts.push(routeLatLngs[0], routeLatLngs[routeLatLngs.length - 1]);
     if (pickupRouteLatLngs.length >= 2) pts.push(pickupRouteLatLngs[0]);
+    // In Overview mode (no focused pickup/route), frame all hospitals & ambulances tightly
+    if (pts.length === 0) {
+      hospitals.forEach((h) => pts.push([h.hospital.lat, h.hospital.lng]));
+      ambulances.forEach((a) => pts.push([a.lat, a.lng]));
+    }
     return pts;
-  }, [pickup, routeLatLngs, pickupRouteLatLngs]);
+  }, [pickup, routeLatLngs, pickupRouteLatLngs, hospitals, ambulances]);
 
   const candSet = useMemo(() => new Set(candidateIds), [candidateIds]);
   const exclSet = useMemo(() => new Set(excludedHospitalIds), [excludedHospitalIds]);
 
   const focusKey = useMemo(
     () =>
-      `${pickup ? `${pickup.lat.toFixed(3)},${pickup.lng.toFixed(3)}` : 'none'}|${selectedHospitalId || 'none'}|${routeLatLngs.length > 0 ? 1 : 0}`,
-    [pickup?.lat, pickup?.lng, selectedHospitalId, routeLatLngs.length]
+      `${pickup ? `${pickup.lat.toFixed(3)},${pickup.lng.toFixed(3)}` : 'overview'}|${selectedHospitalId || 'none'}|${routeLatLngs.length > 0 ? 1 : 0}|${pickup ? 0 : hospitals.length}`,
+    [pickup?.lat, pickup?.lng, selectedHospitalId, routeLatLngs.length, hospitals.length]
   );
 
   return (
