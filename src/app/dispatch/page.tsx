@@ -128,6 +128,7 @@ export default function DispatchPage() {
   const [ageBand, setAgeBand] = useState<AgeBand>('40-59');
   const [pickup, setPickup] = useState<PickupLocation>(MUMBAI_PICKUP_PRESETS[0]);
   const [areaSearch, setAreaSearch] = useState('');
+  const [pickupEditable, setPickupEditable] = useState(false);
   const [crewId, setCrewId] = useState<string>('amb-108-a1');
   const [swapUnitId, setSwapUnitId] = useState<string>('');
 
@@ -161,17 +162,22 @@ export default function DispatchPage() {
       ? focusedIncident
       : null;
 
-  // Keep form fields synced strictly to the live incoming patient's real GPS location
+  // Keep form fields synced strictly to the live incoming patient's real GPS location (locked by default)
   useEffect(() => {
     if (effectiveMode === 'matching' && activeRequest) {
       setCondition(activeRequest.condition);
       setSeverity(activeRequest.severity);
       setAgeBand(activeRequest.ageBand);
       setPickup(activeRequest.pickup);
+      setPickupEditable(false);
       if (activeRequest.candidates?.length) {
         setCandidates(activeRequest.candidates);
         setSelectedCandidateId(activeRequest.candidates[0].hospitalId);
       }
+    } else if (effectiveMode === 'manual') {
+      setPickupEditable(true);
+    } else {
+      setPickupEditable(false);
     }
   }, [effectiveMode, activeRequest?.id]);
 
@@ -812,7 +818,12 @@ export default function DispatchPage() {
                   {CONDITION_LIST.map((c) => (
                     <button
                       key={c.id}
-                      onClick={() => setCondition(c.id)}
+                      onClick={() => {
+                        if (condition !== c.id) {
+                          setCondition(c.id);
+                          setCandidates([]);
+                        }
+                      }}
                       className={`px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
                         condition === c.id
                           ? 'bg-teal-500/15 border-teal-500 text-teal-200'
@@ -861,10 +872,25 @@ export default function DispatchPage() {
               </div>
 
               <div>
-                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Pickup Location
-                </p>
-                {effectiveMode === 'manual' && (
+                <div className="flex items-center justify-between mb-1.5">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Pickup Location
+                  </p>
+                  {effectiveMode === 'matching' && (
+                    <button
+                      type="button"
+                      onClick={() => setPickupEditable((v) => !v)}
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded border transition cursor-pointer ${
+                        pickupEditable
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                          : 'bg-[#171C24] text-slate-400 border-[#232B36] hover:text-slate-200'
+                      }`}
+                    >
+                      {pickupEditable ? 'Lock Pin' : 'Change Location'}
+                    </button>
+                  )}
+                </div>
+                {(effectiveMode === 'manual' || pickupEditable) && (
                   <input
                     value={areaSearch}
                     onChange={(e) => setAreaSearch(e.target.value)}
@@ -872,11 +898,20 @@ export default function DispatchPage() {
                     className="w-full h-8 mb-1.5 bg-[#171C24] border border-[#232B36] rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-teal-500"
                   />
                 )}
-                <div className="flex items-center gap-1.5 bg-[#171C24] border border-red-500/40 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-100">
+                <div
+                  className={`flex items-center gap-1.5 bg-[#171C24] border rounded-lg px-2.5 py-2 text-xs font-medium text-slate-100 ${
+                    pickupEditable ? 'border-amber-500/50' : 'border-red-500/40'
+                  }`}
+                >
                   <MapPin className="w-3.5 h-3.5 text-red-400 shrink-0" />
                   <span className="truncate">{pickup.label}</span>
                 </div>
-                {effectiveMode === 'manual' && (
+                {effectiveMode === 'matching' && pickupEditable && (
+                  <p className="text-[10px] text-amber-300 mt-1">
+                    Click anywhere on the map or pick an area below to update pickup.
+                  </p>
+                )}
+                {(effectiveMode === 'manual' || pickupEditable) && (
                   <div className="flex flex-wrap gap-1 mt-1.5">
                     {filteredPresets.map((p) => (
                       <button
@@ -936,8 +971,11 @@ export default function DispatchPage() {
                 candidateIds={candidates.map((c) => c.hospitalId)}
                 routeGeoJson={mapRoute}
                 monsoonMode={settings.monsoonMode}
-                onMapClick={(lat, lng) =>
-                  setPickup({ lat, lng, label: `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})` })
+                onMapClick={
+                  effectiveMode === 'manual' || pickupEditable
+                    ? (lat, lng) =>
+                        setPickup({ lat, lng, label: `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})` })
+                    : undefined
                 }
                 onSelectHospital={(id) => {
                   if (candidates.some((c) => c.hospitalId === id)) setSelectedCandidateId(id);

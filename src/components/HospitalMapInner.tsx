@@ -54,7 +54,12 @@ function safeMoveMap(
   try {
     map.stop();
     if (pts.length >= 2) {
-      map.fitBounds(pts, { padding: [38, 38], maxZoom: 14, animate });
+      map.fitBounds(pts, {
+        paddingTopLeft: [56, 56],
+        paddingBottomRight: [56, 68],
+        maxZoom: 14,
+        animate,
+      });
     } else if (pts.length === 1) {
       map.setView(pts[0], 13, { animate });
     } else {
@@ -287,15 +292,15 @@ export default function HospitalMapInner({
           </CircleMarker>
         ))}
 
-        {/* Patient pickup pin */}
+        {/* Patient pickup pin (clean hover tooltip — no clunky white permanent box blocking the map!) */}
         {pickup && (
           <CircleMarker
             center={[pickup.lat, pickup.lng]}
             radius={10}
-            pathOptions={{ color: '#FFFFFF', weight: 3, fillColor: '#EF4444', fillOpacity: 1 }}
+            pathOptions={{ color: '#FFFFFF', weight: 3, fillColor: '#DC2626', fillOpacity: 1 }}
           >
-            <Tooltip permanent direction="top" offset={[0, -10]}>
-              <span style={{ fontSize: 11, fontWeight: 700 }}>Patient: {pickup.label}</span>
+            <Tooltip direction="top" offset={[0, -10]} opacity={0.96}>
+              <span style={{ fontSize: 11, fontWeight: 600 }}>Pickup: {pickup.label}</span>
             </Tooltip>
           </CircleMarker>
         )}
