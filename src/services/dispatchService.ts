@@ -363,14 +363,28 @@ export async function confirmHospitalHandover(incident: Incident): Promise<void>
   if (incident.status !== 'arrived') {
     throw new Error('Handover can only be confirmed after crew marks Arrived at Hospital.');
   }
-  const actor = useAppStore.getState().user?.name || 'Hospital Desk';
+  const store = useAppStore.getState();
+  const actor = store.user?.name || 'Hospital Desk';
   const now = Date.now();
   const upd: Incident = { ...incident, status: 'handover', handoverAt: now, updatedAt: now };
-  useAppStore.getState().upsertIncident(upd);
+  store.upsertIncident(upd);
   if (db) await setDoc(doc(db, 'incidents', incident.id), serializeIncidentForFirestore(upd));
+  // Anchor ambulance resting position at the hospital where it handed over
+  if (incident.crewId && incident.assignedHospitalId) {
+    const destHosp = store.hospitals.find((h) => h.id === incident.assignedHospitalId);
+    if (destHosp) {
+      await updateAmbulanceDoc(incident.crewId, {
+        status: 'at_hospital',
+        lat: destHosp.lat,
+        lng: destHosp.lng,
+        area: destHosp.shortName,
+        updatedAt: now,
+      });
+    }
+  }
   await syncPublicTracking(incident.trackToken, 'handover', incident.assignedHospitalName || 'Hospital', 0);
   await logEvent(incident.id, 'handover', actor, 'Hospital confirmed patient arrival & handover');
-  useAppStore.getState().addToast({ type: 'success', title: 'Handover confirmed' });
+  store.addToast({ type: 'success', title: 'Handover confirmed' });
 }
 
 /**
@@ -436,7 +450,15 @@ export async function closeIncident(incident: Incident): Promise<void> {
   if (incident.crewId) {
     const amb = store.ambulances.find((a) => a.id === incident.crewId);
     if (!amb?.activeIncidentId || amb.activeIncidentId === incident.id) {
-      await updateAmbulanceDoc(incident.crewId, { status: 'available', activeIncidentId: null, updatedAt: now });
+      const destHosp = incident.assignedHospitalId
+        ? store.hospitals.find((h) => h.id === incident.assignedHospitalId)
+        : null;
+      await updateAmbulanceDoc(incident.crewId, {
+        status: 'available',
+        activeIncidentId: null,
+        updatedAt: now,
+        ...(destHosp ? { lat: destHosp.lat, lng: destHosp.lng, area: destHosp.shortName } : {}),
+      });
     }
   }
   await syncPublicTracking(incident.trackToken, 'closed', incident.assignedHospitalName || 'Hospital', 0);
