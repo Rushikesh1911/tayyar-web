@@ -95,13 +95,8 @@ export function AppShell({
             <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 border-2 border-[#10161F]" />
           </div>
           <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-bold text-lg tracking-tight text-slate-100">Tayyar</span>
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30">
-                WEB
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400">Dombivli • Kalyan • Mumbai</p>
+            <span className="font-bold text-lg tracking-tight text-slate-100">Tayyar</span>
+            <p className="text-[10px] text-slate-400">MMR</p>
           </div>
         </div>
 
