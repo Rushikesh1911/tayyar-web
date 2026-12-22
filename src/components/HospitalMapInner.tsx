@@ -41,6 +41,42 @@ function createAmbIcon(isAvailable: boolean) {
   });
 }
 
+function splitRouteAtClosestAmbulance(
+  coords: [number, number][],
+  ambulances: Ambulance[]
+): { traveled: [number, number][]; remaining: [number, number][] } {
+  if (coords.length < 3 || ambulances.length === 0) {
+    return { traveled: [], remaining: coords };
+  }
+  const active = ambulances.filter((a) => a.status !== 'available');
+  const pool = active.length > 0 ? active : [];
+  if (pool.length === 0) return { traveled: [], remaining: coords };
+
+  let bestIdx = 0;
+  let bestDistSq = Infinity;
+  let bestAmb: Ambulance | null = null;
+
+  for (const a of pool) {
+    for (let i = 0; i < coords.length; i++) {
+      const dLat = coords[i][0] - a.lat;
+      const dLng = coords[i][1] - a.lng;
+      const dSq = dLat * dLat + dLng * dLng;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+        bestAmb = a;
+      }
+    }
+  }
+  if (!bestAmb || bestIdx <= 0 || bestDistSq > 0.0045 * 0.0045) {
+    return { traveled: [], remaining: coords };
+  }
+  return {
+    traveled: coords.slice(0, bestIdx + 1),
+    remaining: [[bestAmb.lat, bestAmb.lng], ...coords.slice(bestIdx)],
+  };
+}
+
 const AMB_ICON_AVAIL = createAmbIcon(true);
 const AMB_ICON_BUSY = createAmbIcon(false);
 
@@ -159,6 +195,19 @@ export default function HospitalMapInner({
     [pickupRouteGeoJson]
   );
 
+  const pickupRouteSplit = useMemo(
+    () => splitRouteAtClosestAmbulance(pickupRouteLatLngs, ambulances),
+    [pickupRouteLatLngs, ambulances]
+  );
+
+  const hospRouteSplit = useMemo(
+    () =>
+      pickupRouteLatLngs.length < 2
+        ? splitRouteAtClosestAmbulance(routeLatLngs, ambulances)
+        : { traveled: [], remaining: routeLatLngs },
+    [routeLatLngs, pickupRouteLatLngs.length, ambulances]
+  );
+
   const fitPts = useMemo<[number, number][]>(() => {
     const pts: [number, number][] = [];
     if (pickup) pts.push([pickup.lat, pickup.lng]);
@@ -231,19 +280,31 @@ export default function HospitalMapInner({
           );
         })}
 
-        {/* Ambulance -> Patient dashed sky-blue route */}
-        {pickupRouteLatLngs.length >= 2 && (
+        {/* Ambulance -> Patient dashed route (gray traveled + sky-blue remaining) */}
+        {pickupRouteSplit.traveled.length >= 2 && (
           <Polyline
-            positions={pickupRouteLatLngs}
-            pathOptions={{ color: '#38BDF8', weight: 4, opacity: 0.9, dashArray: '8 7' }}
+            positions={pickupRouteSplit.traveled}
+            pathOptions={{ color: '#64748B', weight: 4, opacity: 0.72, dashArray: '6 6' }}
+          />
+        )}
+        {pickupRouteSplit.remaining.length >= 2 && (
+          <Polyline
+            positions={pickupRouteSplit.remaining}
+            pathOptions={{ color: '#38BDF8', weight: 4, opacity: 0.92, dashArray: '8 7' }}
           />
         )}
 
-        {/* Patient -> Hospital glowing teal route */}
-        {routeLatLngs.length >= 2 && (
+        {/* Patient/Amb -> Hospital route (gray traveled + glowing teal remaining) */}
+        {hospRouteSplit.traveled.length >= 2 && (
+          <Polyline
+            positions={hospRouteSplit.traveled}
+            pathOptions={{ color: '#64748B', weight: 4.5, opacity: 0.78 }}
+          />
+        )}
+        {hospRouteSplit.remaining.length >= 2 && (
           <>
-            <Polyline positions={routeLatLngs} pathOptions={{ color: '#14B8A6', weight: 9, opacity: 0.22 }} />
-            <Polyline positions={routeLatLngs} pathOptions={{ color: '#2DD4BF', weight: 4.5, opacity: 0.96 }} />
+            <Polyline positions={hospRouteSplit.remaining} pathOptions={{ color: '#14B8A6', weight: 9, opacity: 0.24 }} />
+            <Polyline positions={hospRouteSplit.remaining} pathOptions={{ color: '#2DD4BF', weight: 4.5, opacity: 0.96 }} />
           </>
         )}
 
