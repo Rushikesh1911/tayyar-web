@@ -27,6 +27,7 @@ export interface HospitalMapProps {
   excludedHospitalIds?: string[];
   routeGeoJson?: GeoJsonLineString | null;
   pickupRouteGeoJson?: GeoJsonLineString | null;
+  extraRoutes?: GeoJsonLineString[];
   monsoonMode?: boolean;
   onMapClick?: (lat: number, lng: number) => void;
   onSelectHospital?: (hospitalId: string) => void;
@@ -42,7 +43,15 @@ function ClickCapture({ onMapClick }: { onMapClick?: (lat: number, lng: number) 
   return null;
 }
 
-function FitBounds({ pts, focusKey }: { pts: [number, number][]; focusKey: string }) {
+function FitBounds({
+  pts,
+  focusKey,
+  overviewZoom = 12,
+}: {
+  pts: [number, number][];
+  focusKey: string;
+  overviewZoom?: number;
+}) {
   const map = useMap();
   const lastKeyRef = useRef<string>('');
   useEffect(() => {
@@ -52,8 +61,10 @@ function FitBounds({ pts, focusKey }: { pts: [number, number][]; focusKey: strin
       map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
     } else if (pts.length === 1) {
       map.setView(pts[0], 13, { animate: true });
+    } else {
+      map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], overviewZoom, { animate: true });
     }
-  }, [map, focusKey]);
+  }, [map, focusKey, overviewZoom]);
 
   return (
     <button
@@ -62,7 +73,7 @@ function FitBounds({ pts, focusKey }: { pts: [number, number][]; focusKey: strin
         e.stopPropagation();
         if (pts.length >= 2) map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
         else if (pts.length === 1) map.setView(pts[0], 13, { animate: true });
-        else map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], 12, { animate: true });
+        else map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], overviewZoom, { animate: true });
       }}
       title="Re-center map"
       className="absolute top-3 right-3 z-[400] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0E11]/90 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:border-teal-400 cursor-pointer shadow-lg"
@@ -81,6 +92,7 @@ export default function HospitalMapInner({
   excludedHospitalIds = [],
   routeGeoJson = null,
   pickupRouteGeoJson = null,
+  extraRoutes = [],
   monsoonMode = false,
   onMapClick,
   onSelectHospital,
@@ -148,6 +160,19 @@ export default function HospitalMapInner({
               </Tooltip>
             </Circle>
           ))}
+
+        {/* Optional secondary active mission routes (used on Overview map) */}
+        {extraRoutes.map((r, i) => {
+          const pts = (r?.coordinates || []).map(([lng, lat]) => [lat, lng] as [number, number]);
+          if (pts.length < 2) return null;
+          return (
+            <Polyline
+              key={`extra-route-${i}`}
+              positions={pts}
+              pathOptions={{ color: '#14B8A6', weight: 3, opacity: 0.55, dashArray: '6 6' }}
+            />
+          );
+        })}
 
         {/* Ambulance -> Patient dashed sky-blue route */}
         {pickupRouteLatLngs.length >= 2 && (
@@ -250,11 +275,14 @@ export default function HospitalMapInner({
         )}
       </MapContainer>
       {/* Clean bottom-left legend */}
-      <div className="absolute bottom-3 left-3 z-[400] flex items-center gap-2.5 px-2.5 py-1 rounded-lg bg-[#0B0E11]/88 border border-slate-800 text-[10px] font-medium text-slate-300 pointer-events-none">
+      <div className="absolute bottom-3 left-3 z-[400] flex flex-wrap items-center gap-2.5 px-2.5 py-1 rounded-lg bg-[#0B0E11]/88 border border-slate-800 text-[10px] font-medium text-slate-300 pointer-events-none">
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />Ready</span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" />Busy</span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Critical</span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-500" />No feed</span>
+        {ambulances.length > 0 && (
+          <span className="inline-flex items-center gap-1 pl-1.5 border-l border-slate-700"><span className="w-2 h-2 rounded-full bg-sky-400 border border-white" />Unit</span>
+        )}
       </div>
     </div>
   );
