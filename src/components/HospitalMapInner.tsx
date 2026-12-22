@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef } from 'react';
+import L from 'leaflet';
 import {
   Circle,
   CircleMarker,
   MapContainer,
+  Marker,
   Polyline,
   Popup,
   TileLayer,
@@ -17,6 +19,30 @@ import { DOMBIVLI_CENTER, MUMBAI_FLOOD_ZONES } from '@/constants/mumbai';
 import { getReadinessColor } from '@/constants/theme';
 import { computeGeneralReadiness } from '@/lib/match';
 import { Ambulance, GeoJsonLineString, HospitalWithCapacity, PickupLocation } from '@/types';
+
+function createAmbIcon(isAvailable: boolean) {
+  const ring = isAvailable ? '#38BDF8' : '#14B8A6';
+  const bg = isAvailable ? 'rgba(14,165,233,0.18)' : 'rgba(20,184,166,0.20)';
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:36px;height:36px;border-radius:18px;background:${bg};border:2px solid ${ring};box-shadow:0 0 0 5px ${bg},0 4px 12px rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;">
+      <svg width="22" height="22" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="2.5" y="6" width="16" height="15" rx="3.5" fill="#F8FAFC" stroke="#0B0E11" stroke-width="1.5"/>
+        <path d="M18.5 9h3.5a2 2 0 0 1 1.7.95L25.5 13v6a2 2 0 0 1-2 2h-5V9z" fill="#E2E8F0" stroke="#0B0E11" stroke-width="1.5"/>
+        <rect x="19.5" y="10.8" width="4" height="3.2" rx="0.8" fill="#0EA5E9"/>
+        <rect x="9" y="9" width="3" height="9" rx="0.7" fill="#DC2626"/>
+        <rect x="6" y="12" width="9" height="3" rx="0.7" fill="#DC2626"/>
+        <circle cx="7.5" cy="21" r="2.2" fill="#0B0E11" stroke="#F8FAFC" stroke-width="1"/>
+        <circle cx="20.5" cy="21" r="2.2" fill="#0B0E11" stroke="#F8FAFC" stroke-width="1"/>
+      </svg>
+    </div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+  });
+}
+
+const AMB_ICON_AVAIL = createAmbIcon(true);
+const AMB_ICON_BUSY = createAmbIcon(false);
 
 export interface HospitalMapProps {
   hospitals?: HospitalWithCapacity[];
@@ -271,25 +297,20 @@ export default function HospitalMapInner({
           );
         })}
 
-        {/* Live Ambulance GPS pins */}
+        {/* Live Ambulance Google-Maps-style SVG avatars */}
         {ambulances.map((a) => (
-          <CircleMarker
+          <Marker
             key={a.id}
-            center={[a.lat, a.lng]}
-            radius={9}
-            pathOptions={{
-              color: '#FFFFFF',
-              weight: 2.5,
-              fillColor: a.status === 'available' ? '#0EA5E9' : '#14B8A6',
-              fillOpacity: 1,
-            }}
+            position={[a.lat, a.lng]}
+            icon={a.status === 'available' ? AMB_ICON_AVAIL : AMB_ICON_BUSY}
+            zIndexOffset={500}
           >
-            <Tooltip direction="top" offset={[0, -9]}>
+            <Tooltip direction="top" offset={[0, -18]}>
               <span style={{ fontSize: 10.5, fontWeight: 700 }}>
                 {a.callsign} ({a.status})
               </span>
             </Tooltip>
-          </CircleMarker>
+          </Marker>
         ))}
 
         {/* Patient pickup pin (clean hover tooltip — no clunky white permanent box blocking the map!) */}
