@@ -20,13 +20,19 @@ import { getReadinessColor } from '@/constants/theme';
 import { computeGeneralReadiness } from '@/lib/match';
 import { Ambulance, GeoJsonLineString, HospitalWithCapacity, PickupLocation } from '@/types';
 
-function createAmbIcon(isAvailable: boolean) {
-  const ring = isAvailable ? '#38BDF8' : '#14B8A6';
-  const bg = isAvailable ? 'rgba(14,165,233,0.18)' : 'rgba(20,184,166,0.20)';
+function createAmbIcon(isAvailable: boolean, isFocused = false) {
+  const ring = isFocused ? '#FBBF24' : isAvailable ? '#38BDF8' : '#14B8A6';
+  const bg = isFocused
+    ? 'rgba(251,191,36,0.24)'
+    : isAvailable
+    ? 'rgba(14,165,233,0.18)'
+    : 'rgba(20,184,166,0.20)';
+  const size = isFocused ? 42 : 36;
+  const svgSize = isFocused ? 25 : 22;
   return L.divIcon({
     className: '',
-    html: `<div style="width:36px;height:36px;border-radius:18px;background:${bg};border:2px solid ${ring};box-shadow:0 0 0 5px ${bg},0 4px 12px rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;">
-      <svg width="22" height="22" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+    html: `<div style="width:${size}px;height:${size}px;border-radius:${size / 2}px;background:${bg};border:2.5px solid ${ring};box-shadow:0 0 0 ${isFocused ? 8 : 5}px ${bg},0 4px 14px rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;">
+      <svg width="${svgSize}" height="${svgSize}" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
         <rect x="2.5" y="6" width="16" height="15" rx="3.5" fill="#F8FAFC" stroke="#0B0E11" stroke-width="1.5"/>
         <path d="M18.5 9h3.5a2 2 0 0 1 1.7.95L25.5 13v6a2 2 0 0 1-2 2h-5V9z" fill="#E2E8F0" stroke="#0B0E11" stroke-width="1.5"/>
         <rect x="19.5" y="10.8" width="4" height="3.2" rx="0.8" fill="#0EA5E9"/>
@@ -36,8 +42,8 @@ function createAmbIcon(isAvailable: boolean) {
         <circle cx="20.5" cy="21" r="2.2" fill="#0B0E11" stroke="#F8FAFC" stroke-width="1"/>
       </svg>
     </div>`,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
   });
 }
 
@@ -77,12 +83,14 @@ function splitRouteAtClosestAmbulance(
   };
 }
 
-const AMB_ICON_AVAIL = createAmbIcon(true);
-const AMB_ICON_BUSY = createAmbIcon(false);
+const AMB_ICON_AVAIL = createAmbIcon(true, false);
+const AMB_ICON_BUSY = createAmbIcon(false, false);
+const AMB_ICON_FOCUSED = createAmbIcon(false, true);
 
 export interface HospitalMapProps {
   hospitals?: HospitalWithCapacity[];
   ambulances?: Ambulance[];
+  focusAmbulanceId?: string | null;
   pickup?: PickupLocation | null;
   selectedHospitalId?: string | null;
   candidateIds?: string[];
@@ -174,6 +182,7 @@ function FitBounds({
 export default function HospitalMapInner({
   hospitals = [],
   ambulances = [],
+  focusAmbulanceId = null,
   pickup = null,
   selectedHospitalId = null,
   candidateIds = [],
@@ -208,7 +217,16 @@ export default function HospitalMapInner({
     [routeLatLngs, pickupRouteLatLngs.length, ambulances]
   );
 
+  const focusedAmb = useMemo(
+    () => (focusAmbulanceId ? ambulances.find((a) => a.id === focusAmbulanceId) || null : null),
+    [focusAmbulanceId, ambulances]
+  );
+
   const fitPts = useMemo<[number, number][]>(() => {
+    // Explicit ambulance click-to-locate overrides overview/mission bounds
+    if (focusedAmb) {
+      return [[focusedAmb.lat, focusedAmb.lng]];
+    }
     const pts: [number, number][] = [];
     if (pickup) pts.push([pickup.lat, pickup.lng]);
     if (routeLatLngs.length >= 2) pts.push(routeLatLngs[0], routeLatLngs[routeLatLngs.length - 1]);
@@ -219,15 +237,17 @@ export default function HospitalMapInner({
       ambulances.forEach((a) => pts.push([a.lat, a.lng]));
     }
     return pts;
-  }, [pickup, routeLatLngs, pickupRouteLatLngs, hospitals, ambulances]);
+  }, [focusedAmb, pickup, routeLatLngs, pickupRouteLatLngs, hospitals, ambulances]);
 
   const candSet = useMemo(() => new Set(candidateIds), [candidateIds]);
   const exclSet = useMemo(() => new Set(excludedHospitalIds), [excludedHospitalIds]);
 
   const focusKey = useMemo(
     () =>
-      `${pickup ? `${pickup.lat.toFixed(3)},${pickup.lng.toFixed(3)}` : 'overview'}|${selectedHospitalId || 'none'}|${routeLatLngs.length > 0 ? 1 : 0}|${pickup ? 0 : hospitals.length}`,
-    [pickup?.lat, pickup?.lng, selectedHospitalId, routeLatLngs.length, hospitals.length]
+      focusedAmb
+        ? `amb:${focusedAmb.id}:${focusedAmb.lat.toFixed(3)},${focusedAmb.lng.toFixed(3)}`
+        : `${pickup ? `${pickup.lat.toFixed(3)},${pickup.lng.toFixed(3)}` : 'overview'}|${selectedHospitalId || 'none'}|${routeLatLngs.length > 0 ? 1 : 0}|${pickup ? 0 : hospitals.length}`,
+    [focusedAmb, pickup?.lat, pickup?.lng, selectedHospitalId, routeLatLngs.length, hospitals.length]
   );
 
   return (
@@ -359,20 +379,23 @@ export default function HospitalMapInner({
         })}
 
         {/* Live Ambulance Google-Maps-style SVG avatars */}
-        {ambulances.map((a) => (
-          <Marker
-            key={a.id}
-            position={[a.lat, a.lng]}
-            icon={a.status === 'available' ? AMB_ICON_AVAIL : AMB_ICON_BUSY}
-            zIndexOffset={500}
-          >
-            <Tooltip direction="top" offset={[0, -18]}>
-              <span style={{ fontSize: 10.5, fontWeight: 700 }}>
-                {a.callsign} ({a.status})
-              </span>
-            </Tooltip>
-          </Marker>
-        ))}
+        {ambulances.map((a) => {
+          const isFocused = a.id === focusAmbulanceId;
+          return (
+            <Marker
+              key={`${a.id}-${isFocused ? 'f' : 'n'}`}
+              position={[a.lat, a.lng]}
+              icon={isFocused ? AMB_ICON_FOCUSED : a.status === 'available' ? AMB_ICON_AVAIL : AMB_ICON_BUSY}
+              zIndexOffset={isFocused ? 900 : 500}
+            >
+              <Tooltip permanent={isFocused} direction="top" offset={[0, isFocused ? -22 : -18]}>
+                <span style={{ fontSize: 10.5, fontWeight: 700 }}>
+                  {a.callsign} ({a.status})
+                </span>
+              </Tooltip>
+            </Marker>
+          );
+        })}
 
         {/* Patient pickup pin (clean hover tooltip — no clunky white permanent box blocking the map!) */}
         {pickup && (

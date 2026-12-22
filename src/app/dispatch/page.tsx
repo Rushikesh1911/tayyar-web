@@ -121,6 +121,7 @@ export default function DispatchPage() {
   // Default landing is ALWAYS the calm Command Overview — never hijack into a stale mission!
   const [mode, setMode] = useState<ConsoleMode>('overview');
   const [focusedIncidentId, setFocusedIncidentId] = useState<string | null>(null);
+  const [focusedAmbulanceId, setFocusedAmbulanceId] = useState<string | null>(null);
 
   // Form state (used ONLY in 'matching' for incoming request OR explicit 'manual' mode)
   const [condition, setCondition] = useState<Condition>('cardiac');
@@ -322,6 +323,7 @@ export default function DispatchPage() {
 
   const goOverview = () => {
     setFocusedIncidentId(null);
+    setFocusedAmbulanceId(null);
     setMode('overview');
   };
 
@@ -488,23 +490,40 @@ export default function DispatchPage() {
                 )}
               </div>
 
-              {/* Fleet Availability */}
+              {/* Fleet Availability (click any unit to locate on map) */}
               <div className="bg-[#12161C] border border-[#232B36] rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
                     Fleet Status
                   </span>
-                  <span className="text-[10px] font-semibold text-emerald-300 tabular-nums">
-                    {freeUnitCount}/{ambulances.length} free
-                  </span>
+                  {focusedAmbulanceId ? (
+                    <button
+                      type="button"
+                      onClick={() => setFocusedAmbulanceId(null)}
+                      className="text-[10px] font-semibold text-amber-300 hover:underline cursor-pointer"
+                    >
+                      Show All
+                    </button>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-emerald-300 tabular-nums">
+                      {freeUnitCount}/{ambulances.length} free
+                    </span>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   {ambulances.map((a) => {
                     const busy = busyAmbIds.has(a.id);
+                    const isFocused = focusedAmbulanceId === a.id;
                     return (
-                      <div
+                      <button
                         key={a.id}
-                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#171C24] border border-[#232B36]"
+                        type="button"
+                        onClick={() => setFocusedAmbulanceId(isFocused ? null : a.id)}
+                        className={`w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition cursor-pointer ${
+                          isFocused
+                            ? 'bg-amber-500/10 border-amber-400/70'
+                            : 'bg-[#171C24] border-[#232B36] hover:border-teal-500/50'
+                        }`}
                       >
                         <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-sky-400' : 'bg-emerald-500'}`} />
                         <div className="min-w-0 flex-1">
@@ -513,13 +532,18 @@ export default function DispatchPage() {
                             {busy ? a.activeIncidentId || 'On mission' : a.area}
                           </p>
                         </div>
-                        <span className="text-[9.5px] font-semibold uppercase text-slate-400">
-                          {busy ? 'Busy' : 'Free'}
+                        <span
+                          className={`text-[9.5px] font-semibold uppercase ${
+                            isFocused ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {isFocused ? 'Located' : busy ? 'Busy' : 'Free'}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
+                <p className="text-[10px] text-slate-500">Click any unit to zoom to its live location.</p>
               </div>
             </div>
 
@@ -528,6 +552,7 @@ export default function DispatchPage() {
               <HospitalMap
                 hospitals={hospitalsWithCap}
                 ambulances={ambulances}
+                focusAmbulanceId={focusedAmbulanceId}
                 extraRoutes={overviewExtraRoutes}
                 monsoonMode={settings.monsoonMode}
                 heightClass="h-[580px]"
@@ -652,8 +677,23 @@ export default function DispatchPage() {
                 </div>
                 <div className="flex items-start gap-2.5">
                   <Ambulance className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Assigned Unit</p>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Assigned Unit</p>
+                      {missionAmb && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFocusedAmbulanceId(
+                              focusedAmbulanceId === missionAmb.id ? null : missionAmb.id
+                            )
+                          }
+                          className="text-[10px] font-semibold text-sky-300 hover:underline cursor-pointer"
+                        >
+                          {focusedAmbulanceId === missionAmb.id ? 'Show route' : 'Locate'}
+                        </button>
+                      )}
+                    </div>
                     <p className="text-slate-100 font-medium tabular-nums">
                       {missionAmb?.callsign || activeMission.crewId || '—'}
                       {missionKm !== null ? ` • ${missionKm.toFixed(1)} km away` : ''}
@@ -746,6 +786,7 @@ export default function DispatchPage() {
               <HospitalMap
                 hospitals={hospitalsWithCap}
                 ambulances={ambulances}
+                focusAmbulanceId={focusedAmbulanceId}
                 pickup={mapPickup}
                 selectedHospitalId={mapSelectedHosp}
                 routeGeoJson={mapRoute}
