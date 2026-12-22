@@ -43,6 +43,28 @@ function ClickCapture({ onMapClick }: { onMapClick?: (lat: number, lng: number) 
   return null;
 }
 
+function safeMoveMap(
+  map: ReturnType<typeof useMap>,
+  pts: [number, number][],
+  overviewZoom: number,
+  animate: boolean
+) {
+  const raw = map as unknown as { _mapPane?: HTMLElement; _container?: HTMLElement };
+  if (!raw || !raw._mapPane || !raw._container) return;
+  try {
+    map.stop();
+    if (pts.length >= 2) {
+      map.fitBounds(pts, { padding: [38, 38], maxZoom: 14, animate });
+    } else if (pts.length === 1) {
+      map.setView(pts[0], 13, { animate });
+    } else {
+      map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], overviewZoom, { animate });
+    }
+  } catch {
+    // Ignore Leaflet pan/zoom race if container unmounts mid-transition
+  }
+}
+
 function FitBounds({
   pts,
   focusKey,
@@ -57,13 +79,14 @@ function FitBounds({
   useEffect(() => {
     if (!focusKey || focusKey === lastKeyRef.current) return;
     lastKeyRef.current = focusKey;
-    if (pts.length >= 2) {
-      map.fitBounds(pts, { padding: [38, 38], maxZoom: 14, animate: true });
-    } else if (pts.length === 1) {
-      map.setView(pts[0], 13, { animate: true });
-    } else {
-      map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], overviewZoom, { animate: true });
-    }
+    safeMoveMap(map, pts, overviewZoom, false);
+    return () => {
+      try {
+        map.stop();
+      } catch {
+        // ignore
+      }
+    };
   }, [map, focusKey, overviewZoom]);
 
   return (
@@ -71,9 +94,7 @@ function FitBounds({
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        if (pts.length >= 2) map.fitBounds(pts, { padding: [38, 38], maxZoom: 14, animate: true });
-        else if (pts.length === 1) map.setView(pts[0], 13, { animate: true });
-        else map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], overviewZoom, { animate: true });
+        safeMoveMap(map, pts, overviewZoom, false);
       }}
       title="Re-center map"
       className="absolute top-3 right-3 z-[400] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0E11]/90 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:border-teal-400 cursor-pointer shadow-lg"
