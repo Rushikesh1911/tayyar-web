@@ -110,6 +110,7 @@ export function startRealtimeSubscriptions(user: UserProfile): () => void {
             deserializeIncidentFromFirestore(d.id, d.data() as Record<string, unknown>)
           )
         );
+        useAppStore.getState().setIncidentsLoaded(true);
         touch();
       },
       onErr('Incidents')

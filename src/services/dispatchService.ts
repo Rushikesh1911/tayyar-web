@@ -114,7 +114,7 @@ export async function assignAndDispatch(params: {
   const now = Date.now();
   const amb = store.ambulances.find((a) => a.id === params.crewId);
 
-  // Guard against double-dispatching a busy ambulance
+  // Guard against double-dispatching a busy ambulance (live incidents OR ambulance doc status)
   const busyMission = store.incidents.find(
     (i) =>
       i.crewId === params.crewId &&
@@ -124,6 +124,9 @@ export async function assignAndDispatch(params: {
   );
   if (busyMission) {
     throw new Error(`${amb?.callsign || params.crewId} is already assigned to ${busyMission.id}. Pick another unit.`);
+  }
+  if (amb && amb.status !== 'available' && amb.activeIncidentId !== params.existingIncident?.id) {
+    throw new Error(`${amb.callsign} is currently marked "${amb.status}". Pick an available unit.`);
   }
 
   // Fetch Ambulance -> Patient route so Crew Mobile & Family Mobile draw BOTH legs immediately!
@@ -163,6 +166,7 @@ export async function assignAndDispatch(params: {
     updatedAt: now,
     createdBy: params.existingIncident?.createdBy || actor,
     rerouteCount: params.existingIncident?.rerouteCount || 0,
+    hospitalAlertStatus: 'sent',
     redirectionAvoided: Boolean(closest && closest.hospital.id !== params.selectedCandidate.hospitalId),
   };
 
@@ -238,6 +242,20 @@ export async function acceptPreAlert(alert: PreAlert): Promise<void> {
   const now = Date.now();
   store.upsertAlert({ ...alert, status: 'accepted', respondedAt: now });
   if (db) await updateDoc(doc(db, 'alerts', alert.id), { status: 'accepted', respondedAt: now });
+
+  // Propagate ER acceptance onto the incident doc so Crew Mobile & Family Mobile see it immediately!
+  if (inc) {
+    const updInc: Incident = { ...inc, hospitalAlertStatus: 'accepted', hospitalAckAt: now, updatedAt: now };
+    store.upsertIncident(updInc);
+    if (db) {
+      await updateDoc(doc(db, 'incidents', inc.id), {
+        hospitalAlertStatus: 'accepted',
+        hospitalAckAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
   await logEvent(alert.incidentId, 'alert_accepted', actor, 'Hospital accepted pre-alert — receiving team ready');
   store.addToast({ type: 'success', title: 'Pre-alert accepted' });
 }
@@ -292,17 +310,30 @@ export async function declinePreAlertAndReroute(alert: PreAlert, reason: string)
   }
 
   const best = next[0];
+  const oldHospName = store.hospitals.find((h) => h.id === alert.hospitalId)?.shortName || alert.hospitalId;
+  // Preserve operational step if crew is already onboard/en route/at pickup!
+  const keptStatus: IncidentStatus = ['onboard', 'enroute_hospital', 'arrived', 'at_pickup', 'acknowledged'].includes(
+    incident.status
+  )
+    ? incident.status
+    : 'rerouted';
+
   const upd: Incident = {
     ...incident,
-    status: 'rerouted',
+    status: keptStatus,
     assignedHospitalId: best.hospitalId,
     assignedHospitalName: best.hospitalName,
     excludedHospitalIds,
     candidates: next,
     etaSeconds: best.etaSeconds,
     routeGeoJson: best.routeGeoJson,
+    ...(amb && ['onboard', 'enroute_hospital', 'arrived'].includes(incident.status)
+      ? { pickupRouteGeoJson: null, pickupEtaSeconds: 0 }
+      : {}),
     updatedAt: now,
     rerouteCount: (incident.rerouteCount || 0) + 1,
+    reroutedFromHospital: oldHospName,
+    hospitalAlertStatus: 'sent',
     redirectionAvoided: true,
   };
   store.upsertIncident(upd);
@@ -329,6 +360,9 @@ export async function declinePreAlertAndReroute(alert: PreAlert, reason: string)
 }
 
 export async function confirmHospitalHandover(incident: Incident): Promise<void> {
+  if (incident.status !== 'arrived') {
+    throw new Error('Handover can only be confirmed after crew marks Arrived at Hospital.');
+  }
   const actor = useAppStore.getState().user?.name || 'Hospital Desk';
   const now = Date.now();
   const upd: Incident = { ...incident, status: 'handover', handoverAt: now, updatedAt: now };
@@ -337,6 +371,45 @@ export async function confirmHospitalHandover(incident: Incident): Promise<void>
   await syncPublicTracking(incident.trackToken, 'handover', incident.assignedHospitalName || 'Hospital', 0);
   await logEvent(incident.id, 'handover', actor, 'Hospital confirmed patient arrival & handover');
   useAppStore.getState().addToast({ type: 'success', title: 'Handover confirmed' });
+}
+
+/**
+ * Allows Dispatcher to swap the assigned ambulance unit mid-mission.
+ */
+export async function swapAmbulanceUnit(incident: Incident, newCrewId: string): Promise<void> {
+  const store = useAppStore.getState();
+  const oldCrewId = incident.crewId;
+  if (oldCrewId === newCrewId) return;
+
+  const newAmb = store.ambulances.find((a) => a.id === newCrewId);
+  if (!newAmb) throw new Error('Selected unit not found.');
+  if (newAmb.status !== 'available') {
+    throw new Error(`${newAmb.callsign} is not available.`);
+  }
+
+  const now = Date.now();
+  const pickupRoute = await fetchRoute({ lat: newAmb.lat, lng: newAmb.lng }, incident.pickup);
+  const upd: Incident = {
+    ...incident,
+    crewId: newCrewId,
+    pickupEtaSeconds: pickupRoute.durationSeconds,
+    pickupRouteGeoJson: pickupRoute.geoJson,
+    updatedAt: now,
+  };
+  store.upsertIncident(upd);
+  if (db) await setDoc(doc(db, 'incidents', incident.id), serializeIncidentForFirestore(upd));
+
+  if (oldCrewId) {
+    await updateAmbulanceDoc(oldCrewId, { status: 'available', activeIncidentId: null, updatedAt: now });
+  }
+  await updateAmbulanceDoc(newCrewId, { status: 'dispatched', activeIncidentId: incident.id, updatedAt: now });
+  await logEvent(
+    incident.id,
+    'assigned',
+    store.user?.name || 'Dispatcher',
+    `Swapped ambulance unit ${oldCrewId || 'none'} → ${newAmb.callsign}`
+  );
+  store.addToast({ type: 'info', title: 'Unit reassigned', detail: `${newAmb.callsign} dispatched.` });
 }
 
 export async function closeIncident(incident: Incident): Promise<void> {

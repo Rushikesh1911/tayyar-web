@@ -86,9 +86,9 @@ export function AppShell({
   }).length;
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#090D12]">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#0B0E11]">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-60 lg:flex-col shrink-0 bg-[#10161F] border-r border-slate-800/80">
+      <aside className="hidden lg:flex lg:w-60 lg:flex-col shrink-0 bg-[#12161C] border-r border-slate-800/80">
         <div className="p-4 border-b border-slate-800/80 flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-teal-500 flex items-center justify-center relative">
             <Activity className="w-5 h-5 text-[#090D12] stroke-[2.5]" />
@@ -198,7 +198,7 @@ export function AppShell({
         <footer className="border-t border-slate-800/80 bg-[#070A0F] px-4 py-1.5 flex items-center justify-center gap-2 text-[11px] text-slate-500">
           <FlaskConical className="w-3 h-3 text-amber-400" />
           <span>
-            <strong className="text-amber-300">SIMULATED DATA</strong> — Live beds/specialists are simulated unless updated manually by Hospital Web. Connected live to Firebase project <code className="text-slate-300">tayyar-79d5b</code>.
+            <strong className="text-amber-300">SIMULATED DATA</strong> — Live beds/specialists are simulated unless updated manually by Hospital Web. Project <code className="text-slate-300">{process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'firebase'}</code>.
           </span>
         </footer>
       </div>

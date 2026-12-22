@@ -56,6 +56,8 @@ export function subscribeAuth(): () => void {
     const store = useAppStore.getState();
     if (!fbUser) {
       store.setUser(null);
+      store.setIncidentsLoaded(false);
+      store.setIncidents([]);
       store.setAuthReady(true);
       return;
     }
@@ -105,5 +107,8 @@ export async function quickWebDemoLogin(role: 'dispatcher' | 'hospital' | 'admin
 
 export async function signOutWeb(): Promise<void> {
   if (auth) await firebaseSignOut(auth);
-  useAppStore.getState().setUser(null);
+  const store = useAppStore.getState();
+  store.setIncidentsLoaded(false);
+  store.setIncidents([]);
+  store.setUser(null);
 }

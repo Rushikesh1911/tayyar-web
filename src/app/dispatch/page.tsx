@@ -22,7 +22,7 @@ import { AGE_BANDS, CONDITION_LIST, CONDITIONS } from '@/constants/conditions';
 import { MUMBAI_PICKUP_PRESETS } from '@/constants/mumbai';
 import { formatAge, formatDateTime, formatEta, getStatusMeta } from '@/lib/format';
 import { haversineDistanceKm } from '@/lib/routing';
-import { assignAndDispatch, closeIncident, computeTopCandidates } from '@/services/dispatchService';
+import { assignAndDispatch, closeIncident, computeTopCandidates, swapAmbulanceUnit } from '@/services/dispatchService';
 import { subscribeIncidentEvents } from '@/services/firestoreService';
 import { useAppStore } from '@/store/useAppStore';
 import { AgeBand, Condition, Incident, MatchCandidate, PickupLocation, Severity } from '@/types';
@@ -64,7 +64,9 @@ export default function DispatchPage() {
   const [severity, setSeverity] = useState<Severity>(3);
   const [ageBand, setAgeBand] = useState<AgeBand>('40-59');
   const [pickup, setPickup] = useState<PickupLocation>(MUMBAI_PICKUP_PRESETS[0]);
+  const [areaSearch, setAreaSearch] = useState('');
   const [crewId, setCrewId] = useState<string>('amb-108-a1');
+  const [swapUnitId, setSwapUnitId] = useState<string>('');
 
   const [candidates, setCandidates] = useState<MatchCandidate[]>([]);
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
@@ -140,6 +142,8 @@ export default function DispatchPage() {
     [candidates, selectedCandidateId]
   );
 
+  const excludedKey = (activeRequest?.excludedHospitalIds || []).join(',');
+
   const runMatch = useCallback(async () => {
     if (hospitalsWithCap.length === 0) return;
     if (effectiveMode !== 'matching' && effectiveMode !== 'manual') return;
@@ -148,7 +152,7 @@ export default function DispatchPage() {
       const top3 = await computeTopCandidates({
         condition,
         pickup,
-        excludedHospitalIds: activeRequest?.excludedHospitalIds || [],
+        excludedHospitalIds: excludedKey ? excludedKey.split(',') : [],
       });
       setCandidates(top3);
       if (top3.length > 0) setSelectedCandidateId(top3[0].hospitalId);
@@ -157,7 +161,7 @@ export default function DispatchPage() {
     } finally {
       setMatching(false);
     }
-  }, [condition, pickup, hospitalsWithCap.length, effectiveMode, activeRequest?.excludedHospitalIds, settings.monsoonMode, settings.timeOfDayMode, addToast]);
+  }, [condition, pickup.lat, pickup.lng, hospitalsWithCap.length, effectiveMode, excludedKey, settings.monsoonMode, settings.timeOfDayMode, addToast]);
 
   useEffect(() => {
     runMatch();
@@ -188,9 +192,21 @@ export default function DispatchPage() {
   };
 
   const busyAmbIds = useMemo(
-    () => new Set(activeIncidents.map((i) => i.crewId).filter(Boolean) as string[]),
-    [activeIncidents]
+    () => {
+      const ids = new Set(activeIncidents.map((i) => i.crewId).filter(Boolean) as string[]);
+      ambulances.forEach((a) => {
+        if (a.status !== 'available') ids.add(a.id);
+      });
+      return ids;
+    },
+    [activeIncidents, ambulances]
   );
+
+  const filteredPresets = useMemo(() => {
+    const q = areaSearch.trim().toLowerCase();
+    if (!q) return MUMBAI_PICKUP_PRESETS.slice(0, 4);
+    return MUMBAI_PICKUP_PRESETS.filter((p) => p.label.toLowerCase().includes(q));
+  }, [areaSearch]);
 
   const missionAmb = activeMission?.crewId
     ? ambulances.find((a) => a.id === activeMission.crewId) || null
@@ -397,6 +413,44 @@ export default function DispatchPage() {
               </div>
 
               <div className="space-y-2 pt-3 border-t border-slate-800">
+                {activeMission.excludedHospitalIds?.length > 0 && (
+                  <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                    Excluded: {activeMission.excludedHospitalIds.join(', ')}
+                  </p>
+                )}
+                {ambulances.some((a) => !busyAmbIds.has(a.id)) && (
+                  <div className="flex gap-1.5">
+                    <select
+                      value={swapUnitId}
+                      onChange={(e) => setSwapUnitId(e.target.value)}
+                      className="flex-1 h-9 bg-[#171C24] border border-slate-700 rounded-lg px-2 text-[11px] text-slate-200"
+                    >
+                      <option value="">Swap unit…</option>
+                      {ambulances
+                        .filter((a) => !busyAmbIds.has(a.id))
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.callsign}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      disabled={!swapUnitId}
+                      onClick={async () => {
+                        if (!swapUnitId) return;
+                        try {
+                          await swapAmbulanceUnit(activeMission, swapUnitId);
+                          setSwapUnitId('');
+                        } catch (err) {
+                          addToast({ type: 'error', title: 'Swap failed', detail: err instanceof Error ? err.message : '' });
+                        }
+                      }}
+                      className="px-2.5 h-9 rounded-lg bg-[#171C24] border border-slate-600 text-[11px] font-semibold text-teal-300 disabled:opacity-40 cursor-pointer"
+                    >
+                      Swap
+                    </button>
+                  </div>
+                )}
                 <Link
                   href={`/track?id=${activeMission.id}&t=${activeMission.trackToken}`}
                   className="w-full h-10 rounded-xl bg-teal-500/15 border border-teal-500/35 text-teal-300 font-semibold text-xs flex items-center justify-center gap-1.5"
@@ -405,6 +459,7 @@ export default function DispatchPage() {
                 </Link>
                 <button
                   onClick={async () => {
+                    if (!window.confirm(`Close incident ${activeMission.id}? This archives it and frees the ambulance.`)) return;
                     await closeIncident(activeMission);
                     setFocusedIncidentId(null);
                     setMode('auto');
@@ -581,10 +636,31 @@ export default function DispatchPage() {
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
                   Pickup Location
                 </p>
+                {effectiveMode === 'manual' && (
+                  <input
+                    value={areaSearch}
+                    onChange={(e) => setAreaSearch(e.target.value)}
+                    placeholder="Search Dombivli / Kalyan / Thane…"
+                    className="w-full h-8 mb-1.5 bg-[#171C24] border border-slate-700 rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-teal-500"
+                  />
+                )}
                 <div className="flex items-center gap-1.5 bg-[#171C24] border border-red-500/40 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-100">
                   <MapPin className="w-3.5 h-3.5 text-red-400 shrink-0" />
                   <span className="truncate">{pickup.label}</span>
                 </div>
+                {effectiveMode === 'manual' && (
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {filteredPresets.map((p) => (
+                      <button
+                        key={p.label}
+                        onClick={() => setPickup(p)}
+                        className="px-2 py-0.5 rounded bg-[#171C24] border border-slate-800 text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        {p.label.split(' (')[0]}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -723,6 +799,11 @@ export default function DispatchPage() {
                           >
                             {c.feedStatus === 'none' ? 'CALL TO CONFIRM' : c.feedStatus.toUpperCase()}
                           </span>
+                          {c.monsoonPenaltyApplied && (
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded border bg-sky-500/10 text-sky-300 border-sky-500/30">
+                              FLOOD PENALTY
+                            </span>
+                          )}
                           <span className="text-[11px] text-slate-300">{c.reason}</span>
                         </div>
 

@@ -26,6 +26,7 @@ interface AppState {
   usersList: UserProfile[];
   settings: GlobalSettings;
   dataLoading: boolean;
+  incidentsLoaded: boolean;
   isOnline: boolean;
   lastSyncedAt: number | null;
   simulatorLocalRunning: boolean;
@@ -45,6 +46,7 @@ interface AppState {
   setUsersList: (users: UserProfile[]) => void;
   setSettings: (settings: GlobalSettings) => void;
   setDataLoading: (loading: boolean) => void;
+  setIncidentsLoaded: (loaded: boolean) => void;
   setOnline: (online: boolean) => void;
   touchSynced: () => void;
   setSimulatorLocalRunning: (running: boolean) => void;
@@ -71,6 +73,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     lastSimulatedAt: null,
   },
   dataLoading: false,
+  incidentsLoaded: false,
   isOnline: true,
   lastSyncedAt: null,
   simulatorLocalRunning: false,
@@ -121,6 +124,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setUsersList: (usersList) => set({ usersList }),
   setSettings: (settings) => set({ settings }),
   setDataLoading: (dataLoading) => set({ dataLoading }),
+  setIncidentsLoaded: (incidentsLoaded) => set({ incidentsLoaded }),
   setOnline: (isOnline) => set({ isOnline }),
   touchSynced: () => set({ lastSyncedAt: Date.now() }),
   setSimulatorLocalRunning: (simulatorLocalRunning) => set({ simulatorLocalRunning }),

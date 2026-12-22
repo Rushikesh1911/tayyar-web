@@ -12,7 +12,16 @@ import {
 } from '@/services/dispatchService';
 import { updateHospitalCapacity } from '@/services/firestoreService';
 import { useAppStore } from '@/store/useAppStore';
-import { HospitalCapacity, PreAlert } from '@/types';
+import { BloodGroup, HospitalCapacity, PreAlert } from '@/types';
+
+const DECLINE_REASONS = [
+  'No ICU bed available',
+  'Specialist unavailable',
+  'Cathlab / CT busy or down',
+  'ER overloaded / diversion',
+];
+
+const BLOOD_EDIT_KEYS: BloodGroup[] = ['O+', 'O-', 'A+', 'B+'];
 
 export default function HospitalPage() {
   const user = useAppStore((s) => s.user);
@@ -24,6 +33,8 @@ export default function HospitalPage() {
 
   const [activeHospitalId, setActiveHospitalId] = useState(user?.hospitalId || 'aims-dombivli');
   const [busyAlert, setBusyAlert] = useState<string | null>(null);
+  const [declineTarget, setDeclineTarget] = useState<PreAlert | null>(null);
+  const [declineReason, setDeclineReason] = useState(DECLINE_REASONS[0]);
   const [saving, setSaving] = useState(false);
   const [now, setNow] = useState(Date.now());
 
@@ -44,12 +55,34 @@ export default function HospitalPage() {
     if (currentCap) setDraft(currentCap);
   }, [hospital?.id, currentCap?.updatedAt]);
 
+  const hasUnsavedChanges = useMemo(() => {
+    if (!draft || !currentCap) return false;
+    return JSON.stringify({ ...draft, updatedAt: 0 }) !== JSON.stringify({ ...currentCap, updatedAt: 0 });
+  }, [draft, currentCap]);
+
+  const groupedHospitals = useMemo(() => {
+    const groups: Record<string, typeof hospitals> = {
+      Dombivli: [],
+      Kalyan: [],
+      'Thane / Navi Mumbai': [],
+    };
+    hospitals.forEach((h) => {
+      if (h.area.toLowerCase().includes('dombivli') || h.area.toLowerCase().includes('palava')) {
+        groups.Dombivli.push(h);
+      } else if (h.area.toLowerCase().includes('kalyan')) {
+        groups.Kalyan.push(h);
+      } else {
+        groups['Thane / Navi Mumbai'].push(h);
+      }
+    });
+    return groups;
+  }, [hospitals]);
+
   const myAlerts = useMemo(
     () =>
       alerts.filter((a) => {
         if (hospital && a.hospitalId !== hospital.id) return false;
         const inc = incidents.find((i) => i.id === a.incidentId);
-        // Hide stale pending pre-alerts if the linked incident is closed or rerouted to another hospital
         if (a.status === 'sent' && inc) {
           if (inc.status === 'closed') return false;
           if (inc.assignedHospitalId && inc.assignedHospitalId !== a.hospitalId) return false;
@@ -75,15 +108,20 @@ export default function HospitalPage() {
     setBusyAlert(a.id);
     try {
       await acceptPreAlert(a);
+    } catch (err) {
+      addToast({ type: 'error', title: 'Accept failed', detail: err instanceof Error ? err.message : '' });
     } finally {
       setBusyAlert(null);
     }
   };
 
-  const handleDecline = async (a: PreAlert) => {
-    setBusyAlert(a.id);
+  const handleConfirmDecline = async () => {
+    if (!declineTarget) return;
+    const target = declineTarget;
+    setDeclineTarget(null);
+    setBusyAlert(target.id);
     try {
-      await declinePreAlertAndReroute(a, `${hospital?.shortName || 'Hospital'} declined — ICU/specialist full`);
+      await declinePreAlertAndReroute(target, `${hospital?.shortName || 'Hospital'}: ${declineReason}`);
     } finally {
       setBusyAlert(null);
     }
@@ -97,7 +135,7 @@ export default function HospitalPage() {
       addToast({
         type: 'success',
         title: 'Live capacity saved (manual)',
-        detail: `${hospital.shortName} beds updated across Mobile & Web immediately.`,
+        detail: `${hospital.shortName} beds updated across Mobile & Web.`,
       });
     } finally {
       setSaving(false);
@@ -117,6 +155,17 @@ export default function HospitalPage() {
     });
   };
 
+  const bumpBlood = (bg: BloodGroup, d: number) => {
+    if (!draft) return;
+    setDraft({
+      ...draft,
+      bloodByGroup: {
+        ...draft.bloodByGroup,
+        [bg]: Math.max(0, Math.min(40, (draft.bloodByGroup?.[bg] || 0) + d)),
+      },
+    });
+  };
+
   return (
     <AppShell allowedRoles={['hospital', 'dispatcher', 'admin']}>
       <div className="space-y-4">
@@ -124,40 +173,45 @@ export default function HospitalPage() {
           <div>
             <h1 className="text-xl font-bold text-slate-100">Hospital Pre-Alert Desk</h1>
             <p className="text-xs text-slate-400">
-              {hospital?.name || 'Select hospital'} • Zero-PII pre-alerts & live bed updates
+              {hospital?.name || 'Select hospital'} • Zero-PII pre-alerts & live capacity
             </p>
           </div>
           {user?.role !== 'hospital' && (
             <select
               value={activeHospitalId}
               onChange={(e) => setActiveHospitalId(e.target.value)}
-              className="bg-[#141C27] border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 outline-none"
+              className="bg-[#171C24] border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 outline-none"
             >
-              {hospitals.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.shortName} ({h.area})
-                </option>
-              ))}
+              {Object.entries(groupedHospitals).map(([group, list]) =>
+                list.length > 0 ? (
+                  <optgroup key={group} label={group}>
+                    {list.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.shortName} ({h.area})
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null
+              )}
             </select>
           )}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Incoming Pre-Alerts */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="bg-[#10161F] border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="bg-[#12161C] border border-slate-800 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                   <BellRing className="w-4 h-4 text-red-400" /> Incoming Pre-Alerts ({pendingAlerts.length})
                 </h2>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
                   <ShieldCheck className="w-3 h-3" /> NO PATIENT PII
                 </span>
               </div>
 
               {pendingAlerts.length === 0 ? (
-                <p className="text-xs text-slate-500 py-8 text-center bg-[#141C27] rounded-xl border border-slate-800">
-                  No pending pre-alerts right now. Dispatches to {hospital?.shortName} appear here instantly.
+                <p className="text-xs text-slate-500 py-8 text-center bg-[#171C24] rounded-xl border border-slate-800">
+                  No pending pre-alerts for {hospital?.shortName}.
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -167,7 +221,7 @@ export default function HospitalPage() {
                     return (
                       <div
                         key={a.id}
-                        className="bg-[#141C27] border border-slate-700 border-l-4 rounded-xl p-4 space-y-3"
+                        className="bg-[#171C24] border border-slate-700 border-l-4 rounded-xl p-4 space-y-3"
                         style={{ borderLeftColor: cond.color }}
                       >
                         <div className="flex items-start justify-between gap-3">
@@ -181,12 +235,12 @@ export default function HospitalPage() {
                                 AGE {a.ageBand}
                               </span>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                            <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
                               {a.incidentId} • Sent {formatAge(a.ts, now)}
                             </p>
                           </div>
-                          <div className="bg-[#10161F] border border-teal-500/40 rounded-xl px-3 py-1.5 text-center shrink-0">
-                            <p className="text-lg font-bold text-teal-300 font-mono flex items-center gap-1">
+                          <div className="bg-[#12161C] border border-teal-500/40 rounded-xl px-3 py-1.5 text-center shrink-0">
+                            <p className="text-lg font-bold text-teal-300 font-mono tabular-nums flex items-center gap-1">
                               <Clock className="w-3.5 h-3.5" /> {formatCountdown(remaining)}
                             </p>
                             <p className="text-[9px] text-slate-500 font-bold tracking-wider">ETA</p>
@@ -195,7 +249,7 @@ export default function HospitalPage() {
 
                         <div className="flex flex-wrap gap-1.5">
                           {a.requiredTeam.map((t) => (
-                            <span key={t} className="text-[11px] bg-[#10161F] border border-slate-700 px-2.5 py-1 rounded-lg text-slate-200">
+                            <span key={t} className="text-[11px] bg-[#12161C] border border-slate-700 px-2.5 py-1 rounded-lg text-slate-200">
                               {t}
                             </span>
                           ))}
@@ -205,16 +259,16 @@ export default function HospitalPage() {
                           <button
                             onClick={() => handleAccept(a)}
                             disabled={busyAlert === a.id}
-                            className="flex-1 h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090D12] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            className="flex-1 h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0B0E11] font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                           >
                             <Check className="w-4 h-4" /> Accept & Ready Team
                           </button>
                           <button
-                            onClick={() => handleDecline(a)}
+                            onClick={() => setDeclineTarget(a)}
                             disabled={busyAlert === a.id}
                             className="flex-1 h-10 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                           >
-                            <X className="w-4 h-4" /> Decline & Auto-Reroute
+                            <X className="w-4 h-4" /> Decline & Reroute
                           </button>
                         </div>
                       </div>
@@ -227,12 +281,12 @@ export default function HospitalPage() {
                 <div className="pt-2 space-y-2">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Recent Responses</p>
                   {handledAlerts.slice(0, 5).map((a) => (
-                    <div key={a.id} className="flex items-center justify-between bg-[#141C27] border border-slate-800 rounded-lg px-3 py-2 text-xs">
-                      <span className="text-slate-200">
+                    <div key={a.id} className="flex items-center justify-between bg-[#171C24] border border-slate-800 rounded-lg px-3 py-2 text-xs">
+                      <span className="text-slate-200 truncate">
                         {CONDITIONS[a.condition].label} (S{a.severity}, {a.ageBand}) • {formatAge(a.ts, now)}
                       </span>
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ml-2 ${
                           a.status === 'accepted'
                             ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                             : 'bg-red-500/15 text-red-300 border-red-500/35'
@@ -246,14 +300,13 @@ export default function HospitalPage() {
               )}
             </div>
 
-            {/* Incoming Ambulance Handover Confirmation */}
             {arrivingIncidents.length > 0 && (
-              <div className="bg-[#10161F] border border-emerald-500/35 rounded-2xl p-4 space-y-2.5">
-                <h3 className="text-sm font-bold text-emerald-300">Inbound Patients — Confirm Handover</h3>
+              <div className="bg-[#12161C] border border-emerald-500/35 rounded-2xl p-4 space-y-2.5">
+                <h3 className="text-sm font-bold text-emerald-300">Inbound Patients</h3>
                 {arrivingIncidents.map((inc) => {
                   const meta = getStatusMeta(inc.status);
                   return (
-                    <div key={inc.id} className="flex flex-wrap items-center justify-between gap-2 bg-[#141C27] border border-slate-800 rounded-xl p-3">
+                    <div key={inc.id} className="flex flex-wrap items-center justify-between gap-2 bg-[#171C24] border border-slate-800 rounded-xl p-3">
                       <div>
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.className}`}>
                           {meta.label.toUpperCase()}
@@ -264,15 +317,19 @@ export default function HospitalPage() {
                       </div>
                       {inc.status === 'arrived' ? (
                         <button
-                          onClick={() => confirmHospitalHandover(inc)}
-                          className="px-3 py-2 rounded-lg bg-emerald-500 text-[#090D12] font-bold text-xs cursor-pointer"
+                          onClick={async () => {
+                            try {
+                              await confirmHospitalHandover(inc);
+                            } catch (err) {
+                              addToast({ type: 'error', title: 'Handover failed', detail: err instanceof Error ? err.message : '' });
+                            }
+                          }}
+                          className="px-3 py-2 rounded-lg bg-emerald-500 text-[#0B0E11] font-bold text-xs cursor-pointer"
                         >
                           Confirm Handover
                         </button>
                       ) : (
-                        <span className="text-[11px] font-semibold text-slate-400">
-                          Prepare ER Bay
-                        </span>
+                        <span className="text-[11px] font-semibold text-slate-400">Prepare ER Bay</span>
                       )}
                     </div>
                   );
@@ -281,47 +338,115 @@ export default function HospitalPage() {
             )}
           </div>
 
-          {/* Manual Live Capacity Panel */}
-          <div className="lg:col-span-5 bg-[#10161F] border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div className="lg:col-span-5 bg-[#12161C] border border-slate-800 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-teal-400" /> Live Bed & Specialist Control
+                <Building2 className="w-4 h-4 text-teal-400" /> Live Bed & Blood Control
               </h2>
               <span
                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   currentCap?.source === 'manual'
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                 }`}
               >
                 {currentCap?.source === 'manual' ? 'MANUAL' : 'SIMULATED'}
               </span>
             </div>
 
+            {currentCap && (
+              <p className="text-[11px] text-slate-500 tabular-nums">
+                Last updated {formatAge(currentCap.updatedAt, now)}
+              </p>
+            )}
+
+            {hasUnsavedChanges && (
+              <div className="flex items-center justify-between bg-amber-500/10 border border-amber-500/35 rounded-lg px-3 py-1.5 text-[11px] text-amber-300">
+                <span>Unsaved changes</span>
+                <button
+                  onClick={() => currentCap && setDraft(currentCap)}
+                  className="font-semibold underline cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            )}
+
             {draft && (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <Stepper label="ICU Beds Free" value={draft.icuFree} onMinus={() => bump('icuFree', -1, 0, 30)} onPlus={() => bump('icuFree', 1, 0, 30)} />
                 <Stepper label="Ventilators Free" value={draft.ventFree} onMinus={() => bump('ventFree', -1, 0, 30)} onPlus={() => bump('ventFree', 1, 0, 30)} />
                 <Stepper label="ER Load" value={draft.erLoad} suffix="%" onMinus={() => bump('erLoad', -5, 0, 100)} onPlus={() => bump('erLoad', 5, 0, 100)} />
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pt-2">Specialists On Duty</p>
                 <Stepper label="Cardiologist" value={draft.specialists.cardiologist} onMinus={() => bumpSpec('cardiologist', -1)} onPlus={() => bumpSpec('cardiologist', 1)} />
-                <Stepper label="Neurosurgeon / Neuro" value={draft.specialists.neurosurgeon} onMinus={() => bumpSpec('neurosurgeon', -1)} onPlus={() => bumpSpec('neurosurgeon', 1)} />
+                <Stepper label="Neurosurgeon" value={draft.specialists.neurosurgeon} onMinus={() => bumpSpec('neurosurgeon', -1)} onPlus={() => bumpSpec('neurosurgeon', 1)} />
                 <Stepper label="Trauma Surgeon" value={draft.specialists.trauma} onMinus={() => bumpSpec('trauma', -1)} onPlus={() => bumpSpec('trauma', 1)} />
                 <Stepper label="Obstetrician" value={draft.specialists.obstetric} onMinus={() => bumpSpec('obstetric', -1)} onPlus={() => bumpSpec('obstetric', 1)} />
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pt-2">Blood Bank Units</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {BLOOD_EDIT_KEYS.map((bg) => (
+                    <Stepper
+                      key={bg}
+                      label={bg}
+                      value={draft.bloodByGroup?.[bg] || 0}
+                      onMinus={() => bumpBlood(bg, -1)}
+                      onPlus={() => bumpBlood(bg, 1)}
+                      compact
+                    />
+                  ))}
+                </div>
 
                 <button
                   onClick={handleSaveCap}
                   disabled={saving}
-                  className="w-full h-11 mt-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-[#090D12] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  className="w-full h-11 mt-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-[#0B0E11] font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   <Save className="w-4 h-4" />
-                  {saving ? 'Saving…' : 'Save Live Capacity (Updates Mobile)'}
+                  {saving ? 'Saving…' : 'Save Live Capacity'}
                 </button>
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Decline Reason Modal */}
+      {declineTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-[#12161C] border border-slate-700 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-100">Decline Pre-Alert & Auto-Reroute</h3>
+              <button onClick={() => setDeclineTarget(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">
+              Select reason so the Dispatcher audit log records accurately and Tayyar reroutes immediately.
+            </p>
+            <div className="space-y-1.5">
+              {DECLINE_REASONS.map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setDeclineReason(r)}
+                  className={`w-full text-left px-3 py-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                    declineReason === r
+                      ? 'bg-red-500/15 border-red-500 text-red-200'
+                      : 'bg-[#171C24] border-slate-800 text-slate-300'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={handleConfirmDecline}
+              className="w-full h-10 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs cursor-pointer"
+            >
+              Confirm Decline & Reroute
+            </button>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
@@ -330,28 +455,30 @@ function Stepper({
   label,
   value,
   suffix = '',
+  compact = false,
   onMinus,
   onPlus,
 }: {
   label: string;
   value: number;
   suffix?: string;
+  compact?: boolean;
   onMinus: () => void;
   onPlus: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between bg-[#141C27] border border-slate-800 rounded-xl px-3.5 py-2.5">
+    <div className={`flex items-center justify-between bg-[#171C24] border border-slate-800 rounded-xl ${compact ? 'px-2.5 py-2' : 'px-3.5 py-2'}`}>
       <span className="text-xs font-medium text-slate-200">{label}</span>
-      <div className="flex items-center gap-3">
-        <button onClick={onMinus} className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center cursor-pointer">
-          <Minus className="w-3.5 h-3.5 text-slate-100" />
+      <div className="flex items-center gap-2">
+        <button onClick={onMinus} className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center cursor-pointer">
+          <Minus className="w-3 h-3 text-slate-100" />
         </button>
-        <span className="text-sm font-bold text-teal-300 w-10 text-center">
+        <span className={`text-xs font-bold text-teal-300 text-center tabular-nums ${compact ? 'w-6' : 'w-9'}`}>
           {value}
           {suffix}
         </span>
-        <button onClick={onPlus} className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center cursor-pointer">
-          <Plus className="w-3.5 h-3.5 text-slate-100" />
+        <button onClick={onPlus} className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 flex items-center justify-center cursor-pointer">
+          <Plus className="w-3 h-3 text-slate-100" />
         </button>
       </div>
     </div>

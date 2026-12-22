@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Circle,
   CircleMarker,
@@ -12,6 +12,7 @@ import {
   useMap,
   useMapEvents,
 } from 'react-leaflet';
+import { LocateFixed } from 'lucide-react';
 import { DOMBIVLI_CENTER, MUMBAI_FLOOD_ZONES } from '@/constants/mumbai';
 import { getReadinessColor } from '@/constants/theme';
 import { computeGeneralReadiness } from '@/lib/match';
@@ -41,17 +42,34 @@ function ClickCapture({ onMapClick }: { onMapClick?: (lat: number, lng: number) 
   return null;
 }
 
-function FitBounds({ pts }: { pts: [number, number][] }) {
+function FitBounds({ pts, focusKey }: { pts: [number, number][]; focusKey: string }) {
   const map = useMap();
-  const key = pts.map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`).slice(0, 4).join('|');
+  const lastKeyRef = useRef<string>('');
   useEffect(() => {
+    if (!focusKey || focusKey === lastKeyRef.current) return;
+    lastKeyRef.current = focusKey;
     if (pts.length >= 2) {
       map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
     } else if (pts.length === 1) {
       map.setView(pts[0], 13, { animate: true });
     }
-  }, [map, key]);
-  return null;
+  }, [map, focusKey]);
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (pts.length >= 2) map.fitBounds(pts, { padding: [46, 46], maxZoom: 14, animate: true });
+        else if (pts.length === 1) map.setView(pts[0], 13, { animate: true });
+        else map.setView([DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng], 12, { animate: true });
+      }}
+      title="Re-center map"
+      className="absolute top-3 right-3 z-[400] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0E11]/90 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:border-teal-400 cursor-pointer shadow-lg"
+    >
+      <LocateFixed className="w-3.5 h-3.5 text-teal-400" /> Center
+    </button>
+  );
 }
 
 export default function HospitalMapInner({
@@ -88,8 +106,14 @@ export default function HospitalMapInner({
   const candSet = useMemo(() => new Set(candidateIds), [candidateIds]);
   const exclSet = useMemo(() => new Set(excludedHospitalIds), [excludedHospitalIds]);
 
+  const focusKey = useMemo(
+    () =>
+      `${pickup ? `${pickup.lat.toFixed(3)},${pickup.lng.toFixed(3)}` : 'none'}|${selectedHospitalId || 'none'}|${routeLatLngs.length > 0 ? 1 : 0}`,
+    [pickup?.lat, pickup?.lng, selectedHospitalId, routeLatLngs.length]
+  );
+
   return (
-    <div className={`tayyar-map w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-800 bg-[#0B0F14]`}>
+    <div className={`tayyar-map relative w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-800 bg-[#0B0E11]`}>
       <MapContainer
         center={pickup ? [pickup.lat, pickup.lng] : [DOMBIVLI_CENTER.lat, DOMBIVLI_CENTER.lng]}
         zoom={13}
@@ -101,7 +125,7 @@ export default function HospitalMapInner({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <ClickCapture onMapClick={onMapClick} />
-        <FitBounds pts={fitPts} />
+        <FitBounds pts={fitPts} focusKey={focusKey} />
 
         {monsoonMode &&
           MUMBAI_FLOOD_ZONES.map((z) => (
@@ -225,6 +249,13 @@ export default function HospitalMapInner({
           </CircleMarker>
         )}
       </MapContainer>
+      {/* Clean bottom-left legend */}
+      <div className="absolute bottom-3 left-3 z-[400] flex items-center gap-2.5 px-2.5 py-1 rounded-lg bg-[#0B0E11]/88 border border-slate-800 text-[10px] font-medium text-slate-300 pointer-events-none">
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />Ready</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" />Busy</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Critical</span>
+        <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-500" />No feed</span>
+      </div>
     </div>
   );
 }
